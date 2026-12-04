@@ -254,7 +254,8 @@ public final class LogicalZipFile {
         // (The stream is opened here, so it is closed here -- PhysicalZipFile does not close what it reads.)
         final var allowance = physicalZipFile.nestedJarInflationAllowance;
         PhysicalZipFile inflatedZipFile = null;
-        final var inflatedInputStream = allowance.limit(zipEntry.open(), getPath() + "!/" + zipEntry.entryName);
+        final var inflatedInputStream = allowance.limit(zipEntry.openUnbounded(),
+                getPath() + "!/" + zipEntry.entryName);
         try (inflatedInputStream) {
             // The declared uncompressed size is only a hint, since the inflated stream is read to its end whatever
             // its length: it decides whether to inflate to RAM or straight to disk, and the initial buffer size.
@@ -299,7 +300,7 @@ public final class LogicalZipFile {
      *             if the manifest could not be read.
      */
     private static Map<String, String> parseManifest(final FastZipEntry manifestZipEntry) throws IOException {
-        try (final InputStream manifestInputStream = manifestZipEntry.open()) {
+        try (final InputStream manifestInputStream = manifestZipEntry.openUnbounded()) {
             return ManifestParser.parse(manifestInputStream);
         }
     }

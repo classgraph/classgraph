@@ -1156,6 +1156,26 @@ public final class ClassGraph {
     }
 
     /**
+     * Set the maximum decompressed size (in bytes) of a single compressed jar entry. Reading or loading a deflated
+     * entry that decompresses to more than this limit throws {@link java.io.IOException}.
+     *
+     * <p>
+     * Applies to compressed entries read from jarfiles and zipfiles (including entries inside nested jarfiles).
+     * Does not apply to uncompressed (stored) entries or to nested jarfiles opened as archives (which have their
+     * own cumulative inflation budget). Default: 64 MiB; pass {@link Long#MAX_VALUE} to disable the limit.
+     *
+     * @param maxEntryDecompressionSize
+     *            The maximum number of decompressed bytes per compressed jar entry.
+     * @return this (for method chaining).
+     * @throws IllegalArgumentException
+     *             if {@code maxEntryDecompressionSize} is not positive.
+     */
+    public ClassGraph setMaxEntryDecompressionSize(final long maxEntryDecompressionSize) {
+        scanSpec.vfsSpec.setMaxEntryDecompressionSize(maxEntryDecompressionSize);
+        return this;
+    }
+
+    /**
      * Set the maximum duration a scan may go without any thread making progress before failing with
      * {@link ClassGraphException}. A scan that continues making progress is never timed out.
      *

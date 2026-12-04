@@ -30,6 +30,7 @@ package io.github.classgraph.vfs;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteOrder;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -38,6 +39,7 @@ import java.util.Set;
 import org.jetbrains.annotations.Unmodifiable;
 import org.jspecify.annotations.Nullable;
 
+import io.github.classgraph.vfs.internal.slice.Slice;
 import io.github.classgraph.vfs.internal.zip.FastZipEntry;
 import io.github.classgraph.vfs.reader.RandomAccessOrSequentialReader;
 
@@ -164,7 +166,9 @@ final class ArchiveEntry extends VfsEntry {
         if (zipEntry.isDeflated) {
             // The content has to be inflated from the beginning to reach any given offset, so it is inflated only
             // as far as the furthest offset that is read, and what has been inflated so far is buffered
-            final var reader = new RandomAccessOrSequentialReader(this);
+            final var maxLength = (int) Math.min(getRoot().getVfs().getVfsSpec().getMaxEntryDecompressionSize(),
+                    Slice.MAX_BUFFER_SIZE);
+            final var reader = new RandomAccessOrSequentialReader(this, ByteOrder.BIG_ENDIAN, maxLength);
             return new RandomAccessContent(reader, reader::close);
         }
         // The slice of a zip entry owns no resources of its own, but if the zipfile is memory-mapped, the reader

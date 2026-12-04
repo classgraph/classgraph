@@ -74,6 +74,18 @@ public final class RecycledInflaterInputStream extends InputStream {
     /** The size that {@link #buf} grows to once its first fill has been inflated. */
     private final int maxBufSize;
 
+    /** Maximum number of inflated bytes this stream may produce, or {@link Long#MAX_VALUE} if unbounded. */
+    private final long maxInflatedBytes;
+
+    /** The entry name for exception messages, or null if not associated with a named zip entry. */
+    private final @Nullable String entryName;
+
+    /** Total number of inflated bytes delivered so far, guarded by {@link #lock}. */
+    private long totalInflatedBytes;
+
+    /** True once the stream attempted to inflate past {@link #maxInflatedBytes}, guarded by {@link #lock}. */
+    private boolean limitExceeded;
+
     /**
      * The smallest size of the first fill of {@link #buf}, which is otherwise as large as the first read asked for.
      * Reading only the first 64 bytes of each 1 MB deflated entry took 7.5 us per entry with this first fill, 10-12
@@ -119,12 +131,58 @@ public final class RecycledInflaterInputStream extends InputStream {
      */
     public RecycledInflaterInputStream(final InputStream rawInputStream, final long deflatedSize,
             final Recycler<Inflater, RuntimeException> inflaterRecycler) {
+        this(rawInputStream, deflatedSize, Long.MAX_VALUE, /* entryName = */ null, inflaterRecycler);
+    }
+
+    /**
+     * Constructor.
+     *
+     * @param rawInputStream
+     *            the stream of deflated bytes
+     * @param deflatedSize
+     *            the number of deflated bytes in the stream, which keeps the buffer that they are read into no
+     *            larger than them, or a negative value or {@link Long#MAX_VALUE} if not known
+     * @param maxInflatedBytes
+     *            the maximum number of inflated bytes that may be read from this stream, or {@link Long#MAX_VALUE}
+     *            for no limit
+     * @param entryName
+     *            the name of the zip entry for error messages, or null if none
+     * @param inflaterRecycler
+     *            the recycler from which to acquire and return the {@link Inflater}, created via
+     *            {@link #newInflaterRecycler()}
+     * @throws IllegalArgumentException
+     *             if {@code maxInflatedBytes} is not positive
+     */
+    public RecycledInflaterInputStream(final InputStream rawInputStream, final long deflatedSize,
+            final long maxInflatedBytes, final @Nullable String entryName,
+            final Recycler<Inflater, RuntimeException> inflaterRecycler) {
+        if (maxInflatedBytes <= 0L) {
+            throw new IllegalArgumentException("maxInflatedBytes must be positive, but was " + maxInflatedBytes);
+        }
         this.rawInputStream = rawInputStream;
         // The buffer needs at least one byte, which is also where the trailing dummy byte goes
         this.maxBufSize = deflatedSize < 0L ? INFLATE_BUF_SIZE
                 : (int) Math.max(1, Math.min(deflatedSize, INFLATE_BUF_SIZE));
+        this.maxInflatedBytes = maxInflatedBytes;
+        this.entryName = entryName;
         this.inflaterRecycler = inflaterRecycler;
         this.inflater = inflaterRecycler.acquire();
+    }
+
+    /**
+     * Build the {@link IOException} thrown when a deflated stream exceeds its maximum decompression size.
+     *
+     * @param entryName
+     *            the zip entry name, or null if none
+     * @param maxInflatedBytes
+     *            the configured maximum decompressed size in bytes
+     * @return the {@link IOException}
+     */
+    public static IOException maxEntryDecompressionSizeExceeded(final @Nullable String entryName,
+            final long maxInflatedBytes) {
+        return new IOException((entryName == null ? "Deflated stream" : "Zip entry " + entryName)
+                + " decompresses to more than " + maxInflatedBytes + " bytes (configure via "
+                + "VfsSpec#setMaxEntryDecompressionSize(long) or ClassGraph#setMaxEntryDecompressionSize(long))");
     }
 
     /**
@@ -169,6 +227,9 @@ public final class RecycledInflaterInputStream extends InputStream {
     public int read() throws IOException {
         synchronized (lock) {
             checkNotClosed();
+            if (limitExceeded) {
+                throw maxEntryDecompressionSizeExceeded(entryName, maxInflatedBytes);
+            }
             if (inflater.finished()) {
                 return -1;
             }
@@ -210,13 +271,32 @@ public final class RecycledInflaterInputStream extends InputStream {
         if (len == 0) {
             return 0;
         }
+        if (limitExceeded) {
+            throw maxEntryDecompressionSizeExceeded(entryName, maxInflatedBytes);
+        }
         try {
             // Keep fetching data from rawInputStream until buffer is full or inflater has finished
             var totInflatedBytes = 0;
             while (!inflater.finished() && totInflatedBytes < len) {
                 final int numInflatedBytes;
+                final boolean probingPastLimit;
                 try {
-                    numInflatedBytes = inflater.inflate(outBuf, off + totInflatedBytes, len - totInflatedBytes);
+                    if (maxInflatedBytes < Long.MAX_VALUE) {
+                        final var remainingBudget = maxInflatedBytes - totalInflatedBytes;
+                        if (remainingBudget == 0L) {
+                            // Already inflated maxInflatedBytes bytes; probe for one more byte to tell whether
+                            // the deflate stream ends at the limit or exceeds it
+                            probingPastLimit = true;
+                            numInflatedBytes = inflater.inflate(singleByteBuf, 0, 1);
+                        } else {
+                            probingPastLimit = false;
+                            final var maxToInflate = (int) Math.min(len - totInflatedBytes, remainingBudget);
+                            numInflatedBytes = inflater.inflate(outBuf, off + totInflatedBytes, maxToInflate);
+                        }
+                    } else {
+                        probingPastLimit = false;
+                        numInflatedBytes = inflater.inflate(outBuf, off + totInflatedBytes, len - totInflatedBytes);
+                    }
                 } catch (NullPointerException | IllegalStateException e) {
                     // Closing the Vfs ends the Inflater, which can happen while this stream is being read. Which
                     // exception an ended Inflater throws depends on the JDK version (JDK 17 throws
@@ -256,8 +336,14 @@ public final class RecycledInflaterInputStream extends InputStream {
                             inflater.setInput(buf, 0, numRawBytesRead);
                         }
                     }
+                } else if (probingPastLimit) {
+                    limitExceeded = true;
+                    throw maxEntryDecompressionSizeExceeded(entryName, maxInflatedBytes);
                 } else {
                     totInflatedBytes += numInflatedBytes;
+                    if (maxInflatedBytes < Long.MAX_VALUE) {
+                        totalInflatedBytes += numInflatedBytes;
+                    }
                 }
             }
             if (totInflatedBytes == 0) {
@@ -281,7 +367,13 @@ public final class RecycledInflaterInputStream extends InputStream {
             checkNotClosed();
             if (numToSkip < 0) {
                 throw new IllegalArgumentException("numToSkip cannot be negative");
-            } else if (numToSkip == 0 || inflater.finished()) {
+            } else if (numToSkip == 0) {
+                return 0;
+            }
+            if (limitExceeded) {
+                throw maxEntryDecompressionSizeExceeded(entryName, maxInflatedBytes);
+            }
+            if (inflater.finished()) {
                 // (InputStream#skip returns 0 at the end of the stream, it does not return -1)
                 return 0;
             }

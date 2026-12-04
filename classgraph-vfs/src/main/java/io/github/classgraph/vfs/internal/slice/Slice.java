@@ -223,15 +223,13 @@ public abstract class Slice implements AutoCloseable {
                 if (buf.length >= maxSize) {
                     return new StreamPrefix(buf, nextByte);
                 }
-                // Grow the array to the expected length if the stream has not reached it yet (the array starts out
-                // smaller than a long expected length, so that a length that is wrong cannot make it allocate a
-                // large array up front), or else double its size (in long arithmetic, since the doubling can
-                // overflow an int). A stream that has run on past its expected length has shown that the length
-                // was wrong, so the array grows to at least DEFAULT_BUFFER_SIZE rather than doubling from a length
-                // that may have been only a few bytes.
-                buf = Arrays.copyOf(buf, (int) Math.min(
-                        lengthHint > buf.length ? lengthHint : Math.max(buf.length * 2L, DEFAULT_BUFFER_SIZE),
-                        maxSize));
+                // Grow the array by doubling (in long arithmetic, since doubling can overflow an int), without
+                // overshooting a larger lengthHint if doubling would pass it, and without jumping directly to a
+                // huge overstated lengthHint. A stream that has run past its expected length grows to at least
+                // DEFAULT_BUFFER_SIZE rather than doubling from a length that may have been only a few bytes.
+                final var doubled = Math.max(buf.length * 2L, DEFAULT_BUFFER_SIZE);
+                final var nextLen = lengthHint > buf.length ? Math.min(lengthHint, doubled) : doubled;
+                buf = Arrays.copyOf(buf, (int) Math.min(nextLen, maxSize));
                 buf[bufBytesUsed++] = (byte) nextByte;
             } else {
                 final var bytesRead = InputStreamUtils.readAtLeastOne(inputStream, buf, bufBytesUsed,
@@ -439,14 +437,33 @@ public abstract class Slice implements AutoCloseable {
      */
     public static byte[] readAllBytesAsArray(final InputStream inputStream, final long uncompressedLengthHint)
             throws IOException {
+        return readAllBytesAsArray(inputStream, uncompressedLengthHint, MAX_BUFFER_SIZE);
+    }
+
+    /**
+     * Read an {@link InputStream} completely into a byte array up to {@code maxLength} bytes and close the stream.
+     *
+     * @param inputStream
+     *            the {@link InputStream} (closed by this method).
+     * @param uncompressedLengthHint
+     *            the expected uncompressed length of the stream, or -1L if unknown.
+     * @param maxLength
+     *            the maximum number of bytes to read (clamped to {@link #MAX_BUFFER_SIZE}).
+     * @return the stream contents as a byte array.
+     * @throws IOException
+     *             if the stream could not be read or exceeds {@code maxLength}.
+     */
+    public static byte[] readAllBytesAsArray(final InputStream inputStream, final long uncompressedLengthHint,
+            final int maxLength) throws IOException {
         try (inputStream) {
-            // An entry that says it is too long for an array is rejected before inflating up to 2GB of it. (A
-            // length that is wrong cannot make readUpTo allocate more than MAX_INITIAL_BUFFER_SIZE up front either
-            // way.)
-            if (uncompressedLengthHint > MAX_BUFFER_SIZE) {
+            final var maxSize = Math.min(maxLength, MAX_BUFFER_SIZE);
+            // An entry that says it is too long for an array is rejected before inflating up to maxSize of it.
+            // (A length that is wrong cannot make readUpTo allocate more than MAX_INITIAL_BUFFER_SIZE up front
+            // either way.)
+            if (uncompressedLengthHint > maxSize) {
                 throw new IOException("InputStream is too large to read");
             }
-            final var prefix = readUpTo(inputStream, uncompressedLengthHint, MAX_BUFFER_SIZE,
+            final var prefix = readUpTo(inputStream, uncompressedLengthHint, maxSize,
                     /* interruptionChecker = */ null);
             if (prefix.overflowByte() >= 0) {
                 throw new IOException("InputStream too large to read into array");
