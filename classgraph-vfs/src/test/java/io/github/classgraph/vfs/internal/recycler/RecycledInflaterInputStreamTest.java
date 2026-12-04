@@ -493,4 +493,80 @@ class RecycledInflaterInputStreamTest {
                     acquiredDuringRead);
         }
     }
+
+    /**
+     * A non-positive maximum inflated byte limit is rejected by the constructor.
+     */
+    @Test
+    void nonPositiveMaxInflatedBytesIsRejected() {
+        try (var recycler = inflaterRecycler()) {
+            assertThatThrownBy(() -> new RecycledInflaterInputStream(new ByteArrayInputStream(new byte[0]), 0L, 0L,
+                    "a.bin", recycler)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new RecycledInflaterInputStream(new ByteArrayInputStream(new byte[0]), 0L, -1L,
+                    "a.bin", recycler)).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    /**
+     * A stream whose inflated size matches {@code maxInflatedBytes} is read in full, while one that inflates by a
+     * single byte more throws {@link IOException} across {@code read()}, {@code read(byte[], int, int)}, and
+     * {@code skip(long)}, and continues to throw on subsequent reads.
+     *
+     * @throws IOException
+     *             if reading within the limit fails.
+     */
+    @Test
+    void maxInflatedBytesBoundaryIsEnforcedAcrossAllReadMethods() throws IOException {
+        final var rawBytes = rawBytes();
+        final var deflated = deflate(rawBytes);
+
+        // Exact boundary succeeds whether read in one call, one byte at a time, or skipped
+        try (var recycler = inflaterRecycler();
+                var in = new RecycledInflaterInputStream(new ByteArrayInputStream(deflated), deflated.length,
+                        rawBytes.length, "exact.bin", recycler)) {
+            assertThat(in.readAllBytes()).isEqualTo(rawBytes);
+        }
+        try (var recycler = inflaterRecycler();
+                var in = new RecycledInflaterInputStream(new ByteArrayInputStream(deflated), deflated.length,
+                        rawBytes.length, "exact.bin", recycler)) {
+            for (final byte b : rawBytes) {
+                assertThat(in.read()).isEqualTo(b & 0xff);
+            }
+            assertThat(in.read()).isEqualTo(-1);
+        }
+        try (var recycler = inflaterRecycler();
+                var in = new RecycledInflaterInputStream(new ByteArrayInputStream(deflated), deflated.length,
+                        rawBytes.length, "exact.bin", recycler)) {
+            assertThat(in.skip(rawBytes.length + 10L)).isEqualTo(rawBytes.length);
+            assertThat(in.read()).isEqualTo(-1);
+        }
+
+        // One byte over the limit throws via read(byte[], int, int)
+        final var limit = rawBytes.length - 1;
+        try (var recycler = inflaterRecycler();
+                var in = new RecycledInflaterInputStream(new ByteArrayInputStream(deflated), deflated.length, limit,
+                        "over.bin", recycler)) {
+            assertThatThrownBy(in::readAllBytes).isInstanceOf(IOException.class).hasMessageContaining("over.bin")
+                    .hasMessageContaining(Long.toString(limit));
+            // Subsequent read/skip calls keep throwing rather than reporting EOF
+            assertThatThrownBy(in::read).isInstanceOf(IOException.class);
+            assertThatThrownBy(() -> in.skip(1)).isInstanceOf(IOException.class);
+        }
+
+        // Reading exactly up to the limit succeeds, and the next single-byte read throws
+        try (var recycler = inflaterRecycler();
+                var in = new RecycledInflaterInputStream(new ByteArrayInputStream(deflated), deflated.length, limit,
+                        "over.bin", recycler)) {
+            assertThat(in.readNBytes(limit)).isEqualTo(Arrays.copyOf(rawBytes, limit));
+            assertThatThrownBy(in::read).isInstanceOf(IOException.class).hasMessageContaining("over.bin");
+        }
+
+        // Skipping past the limit throws
+        try (var recycler = inflaterRecycler();
+                var in = new RecycledInflaterInputStream(new ByteArrayInputStream(deflated), deflated.length, limit,
+                        "over.bin", recycler)) {
+            assertThatThrownBy(() -> in.skip(rawBytes.length)).isInstanceOf(IOException.class)
+                    .hasMessageContaining("over.bin");
+        }
+    }
 }

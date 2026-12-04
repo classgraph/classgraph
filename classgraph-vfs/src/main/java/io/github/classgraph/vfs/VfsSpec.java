@@ -68,6 +68,9 @@ public final class VfsSpec {
     /** The default value of {@link #getMaxBufferedJarRAMSize()}, in bytes. */
     public static final int DEFAULT_MAX_BUFFERED_JAR_RAM_SIZE = 64 * 1024 * 1024;
 
+    /** The default value of {@link #getMaxEntryDecompressionSize()}, in bytes (64 MiB). */
+    public static final long DEFAULT_MAX_ENTRY_DECOMPRESSION_SIZE = 64L * 1024 * 1024;
+
     /** If true, open jarfiles nested within other jarfiles. */
     private volatile boolean nestedJarsEnabled = DEFAULT_ENABLE_NESTED_JARS;
 
@@ -79,6 +82,9 @@ public final class VfsSpec {
 
     /** Maximum jarfile size to hold in RAM before spilling to a temporary file, in bytes. */
     private volatile int maxBufferedJarRAMSize = DEFAULT_MAX_BUFFERED_JAR_RAM_SIZE;
+
+    /** Maximum decompressed size of a single compressed archive entry, in bytes. */
+    private volatile long maxEntryDecompressionSize = DEFAULT_MAX_ENTRY_DECOMPRESSION_SIZE;
 
     /**
      * Timeout for waiting on another thread that is opening the same path without making progress, or zero or
@@ -107,6 +113,7 @@ public final class VfsSpec {
         this.multiReleaseVersionsEnabled = vfsSpec.multiReleaseVersionsEnabled;
         this.deniedURLSchemes = vfsSpec.deniedURLSchemes;
         this.maxBufferedJarRAMSize = vfsSpec.maxBufferedJarRAMSize;
+        this.maxEntryDecompressionSize = vfsSpec.maxEntryDecompressionSize;
         this.openWaitTimeout = vfsSpec.openWaitTimeout;
         this.frozen = true;
     }
@@ -136,6 +143,7 @@ public final class VfsSpec {
         // An unmodifiable set, so it can be shared
         copy.deniedURLSchemes = deniedURLSchemes;
         copy.maxBufferedJarRAMSize = maxBufferedJarRAMSize;
+        copy.maxEntryDecompressionSize = maxEntryDecompressionSize;
         copy.openWaitTimeout = openWaitTimeout;
         return copy;
     }
@@ -316,6 +324,43 @@ public final class VfsSpec {
     }
 
     /**
+     * Set the maximum decompressed size (in bytes) of a single compressed archive entry. Reading or loading a
+     * deflated entry that decompresses to more than this limit throws {@link java.io.IOException}.
+     *
+     * <p>
+     * Applies to compressed entries read from jarfiles and zipfiles (including entries inside nested jarfiles).
+     * Does not apply to uncompressed (stored) entries or to nested jarfiles opened as archives (which have their
+     * own cumulative inflation budget). Defaults to {@value #DEFAULT_MAX_ENTRY_DECOMPRESSION_SIZE} bytes (64 MiB);
+     * pass {@link Long#MAX_VALUE} to disable the limit.
+     *
+     * @param maxEntryDecompressionSize
+     *            the maximum number of decompressed bytes per compressed archive entry.
+     * @return this (for method chaining).
+     * @throws IllegalArgumentException
+     *             if {@code maxEntryDecompressionSize} is not positive.
+     * @throws IllegalStateException
+     *             if this is the immutable copy returned by {@link Vfs#getVfsSpec()}.
+     */
+    public VfsSpec setMaxEntryDecompressionSize(final long maxEntryDecompressionSize) {
+        checkNotFrozen();
+        if (maxEntryDecompressionSize <= 0L) {
+            throw new IllegalArgumentException(
+                    "maxEntryDecompressionSize must be positive, but was " + maxEntryDecompressionSize);
+        }
+        this.maxEntryDecompressionSize = maxEntryDecompressionSize;
+        return this;
+    }
+
+    /**
+     * Returns the maximum decompressed size (in bytes) of a single compressed archive entry.
+     *
+     * @return the maximum number of decompressed bytes per compressed archive entry.
+     */
+    public long getMaxEntryDecompressionSize() {
+        return maxEntryDecompressionSize;
+    }
+
+    /**
      * Set how long a thread opening a path waits for another thread that is already opening the same directory or
      * jarfile while no progress is made across the {@link Vfs}.
      *
@@ -391,6 +436,7 @@ public final class VfsSpec {
                 + "; multiReleaseVersions: " + multiReleaseVersionsEnabled //
                 + "; deniedURLSchemes: " + deniedURLSchemes //
                 + "; maxBufferedJarRAMSize: " + maxBufferedJarRAMSize //
+                + "; maxEntryDecompressionSize: " + maxEntryDecompressionSize //
                 + "; openWaitTimeout: " + openWaitTimeout + ")";
     }
 }

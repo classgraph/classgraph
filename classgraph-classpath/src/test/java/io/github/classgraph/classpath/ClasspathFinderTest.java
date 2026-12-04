@@ -1133,6 +1133,20 @@ public class ClasspathFinderTest {
     }
 
     /**
+     * The per-entry decompression size limit is passed to the virtual filesystem the result hands out.
+     */
+    @Test
+    public void theMaxEntryDecompressionSizeIsPassedToTheVfs() {
+        try (var classpath = new ClasspathFinder().enableClasspath().setMaxEntryDecompressionSize(54321L).find()) {
+            assertThat(classpath.getVfs().getVfsSpec().getMaxEntryDecompressionSize()).isEqualTo(54321L);
+        }
+        assertThatThrownBy(() -> new ClasspathFinder().setMaxEntryDecompressionSize(0L))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ClasspathFinder().setMaxEntryDecompressionSize(-1L))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
      * A {@link ClassLoaderHandler} for {@link URLClassLoader} that declares the given lib dirs, so that a test can
      * exercise a lib dir without needing a real classloader that has one.
      *

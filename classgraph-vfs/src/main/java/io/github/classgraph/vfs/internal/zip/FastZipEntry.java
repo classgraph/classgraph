@@ -313,7 +313,8 @@ public final class FastZipEntry implements Comparable<FastZipEntry> {
     }
 
     /**
-     * Open the content of the entry as an {@link InputStream}, inflating it if the entry is deflated.
+     * Open the content of the entry as an {@link InputStream}, inflating it if the entry is deflated and enforcing
+     * {@link io.github.classgraph.vfs.VfsSpec#getMaxEntryDecompressionSize()}.
      *
      * @return the input stream, which the caller must close.
      * @throws IOException
@@ -321,6 +322,36 @@ public final class FastZipEntry implements Comparable<FastZipEntry> {
      *             zipfile has been closed.
      */
     public InputStream open() throws IOException {
+        return open(parentLogicalZipFile.vfs.getVfsSpec().getMaxEntryDecompressionSize());
+    }
+
+    /**
+     * Open the content of the entry as an {@link InputStream} without the per-entry decompression limit, for
+     * internal callers that enforce their own budget (such as {@link NestedJarInflationAllowance} or
+     * {@link io.github.classgraph.vfs.internal.ManifestParser}).
+     *
+     * @return the input stream, which the caller must close.
+     * @throws IOException
+     *             if the entry could not be opened, or if the {@link io.github.classgraph.vfs.Vfs} that opened its
+     *             zipfile has been closed.
+     */
+    InputStream openUnbounded() throws IOException {
+        return open(Long.MAX_VALUE);
+    }
+
+    /**
+     * Open the content of the entry as an {@link InputStream}, enforcing {@code maxInflatedBytes} if the entry is
+     * deflated.
+     *
+     * @param maxInflatedBytes
+     *            the maximum number of inflated bytes that may be read from the returned stream, or
+     *            {@link Long#MAX_VALUE} for no limit.
+     * @return the input stream, which the caller must close.
+     * @throws IOException
+     *             if the entry could not be opened, or if the {@link io.github.classgraph.vfs.Vfs} that opened its
+     *             zipfile has been closed.
+     */
+    private InputStream open(final long maxInflatedBytes) throws IOException {
         final var rawSlice = getRawSlice();
         final var rawInputStream = rawSlice.open();
         if (!isDeflated) {
@@ -334,7 +365,8 @@ public final class FastZipEntry implements Comparable<FastZipEntry> {
                         + "try-with-resources block it was opened in) before the entry was read or the class was "
                         + "loaded");
             }
-            return new RecycledInflaterInputStream(rawInputStream, rawSlice.sliceLength, vfs.inflaterRecycler());
+            return new RecycledInflaterInputStream(rawInputStream, rawSlice.sliceLength, maxInflatedBytes,
+                    entryName, vfs.inflaterRecycler());
         } catch (final IOException | RuntimeException | Error e) {
             // The caller never sees a stream if this throws, so the raw stream has to be closed here
             try {
@@ -347,31 +379,37 @@ public final class FastZipEntry implements Comparable<FastZipEntry> {
     }
 
     /**
-     * Load the content of the entry as a byte array, inflating it if the entry is deflated.
+     * Load the content of the entry as a byte array, inflating it if the entry is deflated and enforcing
+     * {@link io.github.classgraph.vfs.VfsSpec#getMaxEntryDecompressionSize()}.
      *
      * @return the content of the entry.
      * @throws IOException
-     *             if the entry could not be read.
+     *             if the entry could not be read or exceeds the configured decompression limit.
      */
     public byte[] load() throws IOException {
         if (!isDeflated) {
             return getRawSlice().load();
         }
+        final var maxEntryDecompressionSize = parentLogicalZipFile.vfs.getVfsSpec().getMaxEntryDecompressionSize();
         var inflatedSizeHint = inflatedSizeHint();
         final var rawSlice = getRawSlice();
         // An entry of a zipfile that is in memory is inflated in one go whatever its deflated size, since its
         // deflated bytes are inflated where they are, without being read into an array first
-        if (inflatedSizeHint <= MAX_WHOLE_INFLATE_SIZE
+        if (inflatedSizeHint <= Math.min(MAX_WHOLE_INFLATE_SIZE, maxEntryDecompressionSize)
                 && (rawSlice instanceof ArraySlice || rawSlice.sliceLength <= MAX_WHOLE_INFLATE_DEFLATED_SIZE)) {
-            final var content = inflateWhole((int) inflatedSizeHint);
+            final var content = inflateWhole((int) inflatedSizeHint, maxEntryDecompressionSize);
             if (content != null) {
                 return content;
             }
             // The deflated data inflates to more than the central directory says, so the inflated size is unknown
             inflatedSizeHint = -1L;
         }
+        // Cap the buffer limit and length hint at the decompression limit so an overstated central directory size
+        // cannot reject a small entry before inflating it or allocate beyond the limit
+        final var maxLoadSize = (int) Math.min(maxEntryDecompressionSize, Slice.MAX_BUFFER_SIZE);
+        final var cappedHint = inflatedSizeHint < 0L ? -1L : Math.min(inflatedSizeHint, maxLoadSize);
         // Slice.readAllBytesAsArray closes the stream
-        return Slice.readAllBytesAsArray(open(), inflatedSizeHint);
+        return Slice.readAllBytesAsArray(open(), cappedHint, maxLoadSize);
     }
 
     /**
@@ -380,14 +418,18 @@ public final class FastZipEntry implements Comparable<FastZipEntry> {
      * central directory. This avoids the per-chunk reads and copies of inflating through {@link #open()}.
      *
      * @param inflatedSize
-     *            the inflated size given by the central directory.
-     * @return the inflated content, or null if the deflated data inflates to more than {@code inflatedSize} bytes,
-     *         in which case the caller has to inflate it through a stream instead.
+     *            the inflated size given by the central directory (at most {@code maxEntryDecompressionSize}).
+     * @param maxEntryDecompressionSize
+     *            the configured maximum decompressed size in bytes.
+     * @return the inflated content, or null if the deflated data inflates to more than {@code inflatedSize} bytes
+     *         (while still within {@code maxEntryDecompressionSize}), in which case the caller has to inflate it
+     *         through a stream instead.
      * @throws IOException
-     *             if the entry could not be read or inflated, or if the {@link io.github.classgraph.vfs.Vfs} that
-     *             opened its zipfile has been closed.
+     *             if the entry could not be read or inflated, exceeds {@code maxEntryDecompressionSize}, or if the
+     *             {@link io.github.classgraph.vfs.Vfs} that opened its zipfile has been closed.
      */
-    private byte @Nullable [] inflateWhole(final int inflatedSize) throws IOException {
+    private byte @Nullable [] inflateWhole(final int inflatedSize, final long maxEntryDecompressionSize)
+            throws IOException {
         final var rawSlice = getRawSlice();
         final var storedSize = (int) rawSlice.sliceLength;
         final byte[] input;
@@ -413,6 +455,10 @@ public final class FastZipEntry implements Comparable<FastZipEntry> {
             final var output = new byte[inflatedSize];
             final var numInflatedBytes = inflate(inflater, storedSize, output);
             if (!inflater.finished() && inflate(inflater, storedSize, new byte[1]) > 0) {
+                if (inflatedSize == maxEntryDecompressionSize) {
+                    throw RecycledInflaterInputStream.maxEntryDecompressionSizeExceeded(entryName,
+                            maxEntryDecompressionSize);
+                }
                 // The data inflates to more than the central directory says
                 return null;
             }

@@ -166,4 +166,66 @@ public class SliceReadAllBytesTest {
                 .isInstanceOf(IOException.class).hasMessage("InputStream is too large to read");
         assertThat(inputStream.closed).isTrue();
     }
+
+    /**
+     * An overstated length hint larger than 16 MiB does not make {@link Slice#readAllBytesAsArray} jump directly to
+     * the hinted size once the 16 MiB initial buffer fills; instead the buffer doubles.
+     *
+     * @throws IOException
+     *             if the stream could not be read.
+     */
+    @Test
+    public void anOverstatedLargeLengthHintGrowsByDoubling() throws IOException {
+        final var actualLength = 16 * 1024 * 1024 + 1024;
+        final List<Integer> readLengths = new ArrayList<>();
+        final var stream = new InputStream() {
+            private int remaining = actualLength;
+
+            @Override
+            public int read() {
+                if (remaining <= 0) {
+                    return -1;
+                }
+                remaining--;
+                return 0;
+            }
+
+            @Override
+            public int read(final byte[] b, final int off, final int len) {
+                readLengths.add(len);
+                if (remaining <= 0) {
+                    return -1;
+                }
+                final var n = Math.min(len, remaining);
+                remaining -= n;
+                return n;
+            }
+        };
+        final var result = Slice.readAllBytesAsArray(stream, 512L * 1024 * 1024);
+        assertThat(result).hasSize(actualLength);
+        // First read fills the 16 MiB initial buffer; after probing 1 byte, the buffer doubles to 32 MiB rather
+        // than jumping to 512 MiB
+        assertThat(readLengths.get(0)).isEqualTo(16 * 1024 * 1024);
+        assertThat(readLengths.get(1)).isEqualTo(16 * 1024 * 1024 - 1);
+    }
+
+    /**
+     * Reading with an explicit maximum length succeeds at the boundary and throws {@link IOException} when the
+     * stream runs past it, closing the stream in both cases.
+     *
+     * @throws IOException
+     *             if reading within the limit fails.
+     */
+    @Test
+    public void maxLengthBoundsReadAllBytesAsArray() throws IOException {
+        final var bytes = content(256);
+        final var exactStream = new ClosedRecordingInputStream(bytes);
+        assertThat(Slice.readAllBytesAsArray(exactStream, -1L, bytes.length)).isEqualTo(bytes);
+        assertThat(exactStream.closed).isTrue();
+
+        final var overStream = new ClosedRecordingInputStream(bytes);
+        assertThatThrownBy(() -> Slice.readAllBytesAsArray(overStream, -1L, bytes.length - 1))
+                .isInstanceOf(IOException.class).hasMessage("InputStream too large to read into array");
+        assertThat(overStream.closed).isTrue();
+    }
 }

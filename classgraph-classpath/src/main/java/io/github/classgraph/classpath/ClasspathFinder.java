@@ -195,6 +195,21 @@ public final class ClasspathFinder {
         return this;
     }
 
+    /**
+     * Sets the maximum decompressed size (in bytes) of a single compressed archive entry read through
+     * {@link Classpath#getVfs()}. Defaults to 64 MiB; pass {@link Long#MAX_VALUE} to disable the limit.
+     *
+     * @param maxEntryDecompressionSize
+     *            the maximum number of decompressed bytes per compressed archive entry.
+     * @return this (for method chaining).
+     * @throws IllegalArgumentException
+     *             if {@code maxEntryDecompressionSize} is not positive.
+     */
+    public ClasspathFinder setMaxEntryDecompressionSize(final long maxEntryDecompressionSize) {
+        vfsSpec.setMaxEntryDecompressionSize(maxEntryDecompressionSize);
+        return this;
+    }
+
     // -------------------------------------------------------------------------------------------------------------
 
     /**
