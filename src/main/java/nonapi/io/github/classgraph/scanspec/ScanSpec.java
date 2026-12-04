@@ -225,6 +225,13 @@ public class ScanSpec {
     public int maxBufferedJarRAMSize = 64 * 1024 * 1024;
 
     /**
+     * The maximum decompressed size in bytes (default 64 MiB) of a single compressed jar entry. Reading a deflated
+     * entry that decompresses to more than this limit throws {@link java.io.IOException}. Set to
+     * {@link Long#MAX_VALUE} to disable the limit.
+     */
+    public long maxEntryDecompressionSize = 64L * 1024 * 1024;
+
+    /**
      * If true, use a {@link MappedByteBuffer} rather than the {@link FileChannel} API to access file content.
      */
     public boolean enableMemoryMapping;

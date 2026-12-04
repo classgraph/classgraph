@@ -144,4 +144,100 @@ public class InflaterInputStreamTest {
             nestedJarHandler.close(null);
         }
     }
+
+    /** Non-positive maxInflatedBytes values must be rejected with {@link IllegalArgumentException}. */
+    @Test
+    public void nonPositiveMaxInflatedBytesIsRejected() {
+        final NestedJarHandler nestedJarHandler = nestedJarHandler();
+        try {
+            for (final long invalid : new long[] { 0L, -1L, Long.MIN_VALUE }) {
+                assertThatThrownBy(new ThrowingCallable() {
+                    @Override
+                    public void call() throws Throwable {
+                        nestedJarHandler.openInflaterInputStream(new ByteArrayInputStream(new byte[0]), invalid,
+                                "entry.bin");
+                    }
+                }).isInstanceOf(IllegalArgumentException.class);
+            }
+        } finally {
+            nestedJarHandler.close(null);
+        }
+    }
+
+    /**
+     * Exact boundary enforcement: a deflated stream of length {@code N} succeeds with limit {@code N} and throws
+     * {@link IOException} with limit {@code N - 1} across {@code read()}, {@code read(byte[], int, int)}, and
+     * {@code skip(long)}, and remains failed on subsequent calls.
+     */
+    @Test
+    public void maxInflatedBytesBoundaryIsEnforcedAcrossAllReadMethods() throws IOException {
+        final byte[] rawBytes = rawBytes();
+        final byte[] deflatedBytes = deflate(rawBytes);
+        final NestedJarHandler nestedJarHandler = nestedJarHandler();
+        try {
+            // Exact limit succeeds
+            try (InputStream in = nestedJarHandler.openInflaterInputStream(new ByteArrayInputStream(deflatedBytes),
+                    rawBytes.length, "exact.txt")) {
+                final ByteArrayOutputStream out = new ByteArrayOutputStream();
+                final byte[] buf = new byte[1024];
+                for (int n; (n = in.read(buf)) != -1;) {
+                    out.write(buf, 0, n);
+                }
+                assertThat(out.toByteArray()).isEqualTo(rawBytes);
+            }
+
+            // Limit N - 1 via read(byte[], int, int) throws and stays failed on subsequent read()/skip()
+            try (InputStream in = nestedJarHandler.openInflaterInputStream(new ByteArrayInputStream(deflatedBytes),
+                    rawBytes.length - 1L, "over.txt")) {
+                assertThatThrownBy(new ThrowingCallable() {
+                    @Override
+                    public void call() throws Throwable {
+                        final byte[] buf = new byte[rawBytes.length];
+                        while (in.read(buf) != -1) {
+                            // keep reading until limit exceeded
+                        }
+                    }
+                }).isInstanceOf(IOException.class).hasMessageContaining("over.txt")
+                        .hasMessageContaining(Long.toString(rawBytes.length - 1L));
+                assertThatThrownBy(new ThrowingCallable() {
+                    @Override
+                    public void call() throws Throwable {
+                        in.read();
+                    }
+                }).isInstanceOf(IOException.class).hasMessageContaining("over.txt");
+                assertThatThrownBy(new ThrowingCallable() {
+                    @Override
+                    public void call() throws Throwable {
+                        in.skip(1L);
+                    }
+                }).isInstanceOf(IOException.class).hasMessageContaining("over.txt");
+            }
+
+            // Limit N - 1 via single-byte read() throws
+            try (InputStream in = nestedJarHandler.openInflaterInputStream(new ByteArrayInputStream(deflatedBytes),
+                    rawBytes.length - 1L, "single.txt")) {
+                assertThatThrownBy(new ThrowingCallable() {
+                    @Override
+                    public void call() throws Throwable {
+                        while (in.read() != -1) {
+                            // drain byte by byte
+                        }
+                    }
+                }).isInstanceOf(IOException.class).hasMessageContaining("single.txt");
+            }
+
+            // Limit N - 1 via skip(long) throws
+            try (InputStream in = nestedJarHandler.openInflaterInputStream(new ByteArrayInputStream(deflatedBytes),
+                    rawBytes.length - 1L, "skip.txt")) {
+                assertThatThrownBy(new ThrowingCallable() {
+                    @Override
+                    public void call() throws Throwable {
+                        in.skip(rawBytes.length);
+                    }
+                }).isInstanceOf(IOException.class).hasMessageContaining("skip.txt");
+            }
+        } finally {
+            nestedJarHandler.close(null);
+        }
+    }
 }

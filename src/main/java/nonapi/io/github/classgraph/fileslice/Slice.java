@@ -69,6 +69,9 @@ public abstract class Slice implements Closeable {
     /** The cached hashCode. */
     private int hashCode;
 
+    /** The zip entry name for error messages, or null if not associated with a named zip entry. */
+    private volatile String entryName;
+
     /**
      * Constructor for treating a range of a slice as a sub-slice.
      *
@@ -149,6 +152,42 @@ public abstract class Slice implements Closeable {
             final long inflatedLengthHint);
 
     /**
+     * Set the zip entry name associated with this slice for error messages.
+     *
+     * @param entryName
+     *            the zip entry name, or null.
+     */
+    public void setEntryName(final String entryName) {
+        this.entryName = entryName;
+    }
+
+    /**
+     * Get the default maximum number of inflated bytes permitted for this slice.
+     *
+     * @return the maximum number of inflated bytes.
+     */
+    protected long defaultMaxInflatedBytes() {
+        return nestedJarHandler != null && nestedJarHandler.scanSpec != null
+                ? nestedJarHandler.scanSpec.maxEntryDecompressionSize
+                : NestedJarHandler.DEFAULT_MAX_ENTRY_DECOMPRESSION_SIZE;
+    }
+
+    /**
+     * Inflate this deflated slice into a byte array, enforcing {@code maxInflatedBytes}.
+     *
+     * @param maxInflatedBytes
+     *            the maximum number of inflated bytes to allow.
+     * @return the inflated bytes.
+     * @throws IOException
+     *             if inflating fails or exceeds {@code maxInflatedBytes} or {@link FileUtils#MAX_BUFFER_SIZE}.
+     */
+    protected byte[] loadDeflated(final long maxInflatedBytes) throws IOException {
+        try (InputStream inputStream = open(/* resourceToClose = */ null, maxInflatedBytes)) {
+            return NestedJarHandler.readAllBytesAsArray(inputStream, inflatedLengthHint, maxInflatedBytes);
+        }
+    }
+
+    /**
      * Open this {@link Slice} as an {@link InputStream}.
      *
      * @return the input stream
@@ -157,6 +196,18 @@ public abstract class Slice implements Closeable {
      */
     public InputStream open() throws IOException {
         return open(null);
+    }
+
+    /**
+     * Open this {@link Slice} as an {@link InputStream} without applying the per-entry decompression limit, for
+     * callers that enforce their own inflation budget (such as nested jarfile extraction).
+     *
+     * @return the input stream
+     * @throws IOException
+     *             if an inflater cannot be created for this {@link Slice}.
+     */
+    public InputStream openUnbounded() throws IOException {
+        return open(/* resourceToClose = */ null, Long.MAX_VALUE);
     }
 
     /**
@@ -169,6 +220,22 @@ public abstract class Slice implements Closeable {
      *             if an inflater cannot be created for this {@link Slice}.
      */
     public InputStream open(final Resource resourceToClose) throws IOException {
+        return open(resourceToClose, defaultMaxInflatedBytes());
+    }
+
+    /**
+     * Open this {@link Slice} as an {@link InputStream} with an explicit decompression size limit.
+     *
+     * @param resourceToClose
+     *            the {@link Resource} to close when the returned {@code InputStream} is closed, or null if none.
+     * @param maxInflatedBytes
+     *            the maximum number of inflated bytes that may be read from a deflated slice, or
+     *            {@link Long#MAX_VALUE} for no limit.
+     * @return the input stream
+     * @throws IOException
+     *             if an inflater cannot be created for this {@link Slice}.
+     */
+    public InputStream open(final Resource resourceToClose, final long maxInflatedBytes) throws IOException {
         final InputStream rawInputStream = new InputStream() {
             /** The underlying reader, or null once closed. */
             // #939
@@ -268,7 +335,9 @@ public abstract class Slice implements Closeable {
                 }
             }
         };
-        return isDeflatedZipEntry ? nestedJarHandler.openInflaterInputStream(rawInputStream) : rawInputStream;
+        return isDeflatedZipEntry
+                ? nestedJarHandler.openInflaterInputStream(rawInputStream, maxInflatedBytes, entryName)
+                : rawInputStream;
     }
 
     /**

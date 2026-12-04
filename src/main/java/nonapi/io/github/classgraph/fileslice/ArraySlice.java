@@ -29,7 +29,6 @@
 package nonapi.io.github.classgraph.fileslice;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.util.Arrays;
 
 import nonapi.io.github.classgraph.fastzipfilereader.NestedJarHandler;
@@ -118,9 +117,7 @@ public class ArraySlice extends Slice {
     public byte[] load() throws IOException {
         if (isDeflatedZipEntry) {
             // Inflate into RAM if deflated
-            try (InputStream inputStream = open()) {
-                return NestedJarHandler.readAllBytesAsArray(inputStream, inflatedLengthHint);
-            }
+            return loadDeflated(defaultMaxInflatedBytes());
         } else if (sliceStartPos == 0L && sliceLength == arr.length) {
             // Fast path -- return whole array, if the array is the whole slice and is not deflated
             return arr;

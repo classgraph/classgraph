@@ -226,7 +226,10 @@ public class FastZipEntry implements Comparable<FastZipEntry> {
             }
 
             // Create a new Slice that wraps just the data of the zip entry, and mark whether it is deflated
-            slice = parentLogicalZipFile.slice.slice(dataStartPos, compressedSize, isDeflated, uncompressedSize);
+            final Slice entrySlice = parentLogicalZipFile.slice.slice(dataStartPos, compressedSize, isDeflated,
+                    uncompressedSize);
+            entrySlice.setEntryName(entryName);
+            slice = entrySlice;
         }
         return slice;
     }
