@@ -125,6 +125,9 @@ public class MethodParameterInfoTest {
                 public class NoParameterNames {
                     public void method(String arg) {
                     }
+
+                    public void sameTypes(String first, String second) {
+                    }
                 }
                 """);
         final var compiler = ToolProvider.getSystemJavaCompiler();
@@ -331,6 +334,24 @@ public class MethodParameterInfoTest {
             assertThat(sameParam).isNotSameAs(param).isEqualTo(param).hasSameHashCodeAs(param);
             assertThat(param).isEqualTo(param).isNotEqualTo(params.get(1)).isNotEqualTo(null)
                     .isNotEqualTo(param.toString());
+        }
+    }
+
+    /**
+     * Two parameters of one method are not equal, even if only their index tells them apart: without
+     * {@code -parameters}, two parameters of the same type have no name and no modifiers.
+     */
+    @Test
+    public void parametersOfOneMethodDifferByTheirIndex() {
+        try (var scanResult = new ClassGraph().enableClassInfo().enableMethodInfo()
+                .enableClasspathEntries(noParamNamesDir.toString()).acceptClasses(NO_PARAM_NAMES_CLASS).scan()) {
+            final var params = scanResult.getClassInfo(NO_PARAM_NAMES_CLASS).getMethodInfo("sameTypes").get(0)
+                    .getParameterInfo();
+            assertThat(params).hasSize(2);
+
+            assertThat(params.get(0)).isNotEqualTo(params.get(1));
+            assertThat(params.get(0).hashCode()).isNotEqualTo(params.get(1).hashCode());
+            assertThat(params.indexOf(params.get(1))).isEqualTo(1);
         }
     }
 

@@ -275,7 +275,7 @@ public final class MethodParameterInfo implements HasAnnotations {
         if (!(obj instanceof final MethodParameterInfo other)) {
             return false;
         }
-        return Objects.equals(methodInfo, other.methodInfo)
+        return Objects.equals(methodInfo, other.methodInfo) && index == other.index
                 && Objects.deepEquals(annotationInfo, other.annotationInfo) && modifiers == other.modifiers
                 && Objects.equals(typeDescriptor, other.typeDescriptor)
                 && Objects.equals(typeSignature, other.typeSignature) && Objects.equals(name, other.name);
@@ -283,7 +283,7 @@ public final class MethodParameterInfo implements HasAnnotations {
 
     @Override
     public int hashCode() {
-        return Objects.hash(methodInfo, Arrays.hashCode(annotationInfo), typeDescriptor, typeSignature, name)
+        return Objects.hash(methodInfo, index, Arrays.hashCode(annotationInfo), typeDescriptor, typeSignature, name)
                 + modifiers;
     }
 
