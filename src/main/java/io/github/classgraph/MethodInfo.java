@@ -646,7 +646,7 @@ public class MethodInfo extends ClassMemberInfo implements Comparable<MethodInfo
                 // Generate MethodParameterInfo entries
                 parameterInfo = new MethodParameterInfo[numParams];
                 for (int i = 0; i < numParams; i++) {
-                    parameterInfo[i] = new MethodParameterInfo(this,
+                    parameterInfo[i] = new MethodParameterInfo(this, i,
                             paramAnnotationInfoAligned == null ? null : paramAnnotationInfoAligned[i],
                             paramModifiersAligned == null ? 0 : paramModifiersAligned[i],
                             paramTypeDescriptorsAligned == null ? null : paramTypeDescriptorsAligned.get(i),

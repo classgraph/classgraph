@@ -46,6 +46,9 @@ public class MethodParameterInfo {
     /** The containing method. */
     private final MethodInfo methodInfo;
 
+    /** The index of this parameter in the containing method's parameter list. */
+    private final int index;
+
     /** The annotation info. */
     final AnnotationInfo[] annotationInfo;
 
@@ -71,6 +74,8 @@ public class MethodParameterInfo {
      *
      * @param methodInfo
      *            The {@link MethodInfo} for the defining method.
+     * @param index
+     *            The index of this parameter in the defining method's parameter list.
      * @param annotationInfo
      *            {@link AnnotationInfo} for any annotations on this method parameter.
      * @param modifiers
@@ -82,9 +87,11 @@ public class MethodParameterInfo {
      * @param name
      *            The method parameter name.
      */
-    MethodParameterInfo(final MethodInfo methodInfo, final AnnotationInfo[] annotationInfo, final int modifiers,
-            final TypeSignature typeDescriptor, final TypeSignature typeSignature, final String name) {
+    MethodParameterInfo(final MethodInfo methodInfo, final int index, final AnnotationInfo[] annotationInfo,
+            final int modifiers, final TypeSignature typeDescriptor, final TypeSignature typeSignature,
+            final String name) {
         this.methodInfo = methodInfo;
+        this.index = index;
         this.name = name;
         this.modifiers = modifiers;
         this.typeDescriptor = typeDescriptor;
@@ -322,7 +329,7 @@ public class MethodParameterInfo {
             return false;
         }
         final MethodParameterInfo other = (MethodParameterInfo) obj;
-        return Objects.equals(methodInfo, other.methodInfo)
+        return Objects.equals(methodInfo, other.methodInfo) && index == other.index
                 && Objects.deepEquals(annotationInfo, other.annotationInfo) && modifiers == other.modifiers
                 && Objects.equals(typeDescriptor, other.typeDescriptor)
                 && Objects.equals(typeSignature, other.typeSignature) && Objects.equals(name, other.name);
@@ -333,7 +340,7 @@ public class MethodParameterInfo {
      */
     @Override
     public int hashCode() {
-        return Objects.hash(methodInfo, Arrays.hashCode(annotationInfo), typeDescriptor, typeSignature, name)
+        return Objects.hash(methodInfo, index, Arrays.hashCode(annotationInfo), typeDescriptor, typeSignature, name)
                 + modifiers;
     }
 
