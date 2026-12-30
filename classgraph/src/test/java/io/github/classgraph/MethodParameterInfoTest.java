@@ -435,4 +435,47 @@ public class MethodParameterInfoTest {
             assertThat(n).hasToString("public void n(_unnamed_param, @" + Param.class.getName() + "(\"y\") int)");
         }
     }
+
+    /** Constructor metadata can be inspected before it is associated with a scan. */
+    @Test
+    public void detachedConstructorMetadataRemainsRightAligned() {
+        final var constructor = new MethodInfo(Fixture.class.getName(), "<init>", null, 0, "(ILjava/util/List;)V",
+                "(Ljava/util/List<Ljava/lang/String;>;)V", null, new int[] { ClassFile.ACC_MANDATED, 0 }, null,
+                true, 0, 0, null, null);
+
+        final var params = constructor.getParameterInfo();
+        assertThat(params).hasSize(2);
+        assertThat(params.get(0).getTypeSignature()).isNull();
+        assertThat(params.get(1).getTypeSignature()).hasToString("java.util.List<java.lang.String>");
+    }
+
+    /** A partial or inconsistent attribute set must still be readable using the default alignment. */
+    @Test
+    public void incompleteLocalConstructorMetadataRemainsRightAligned() {
+        class Local {
+            // Supplies the metadata for a local declaring class.
+        }
+        final var className = new Local().getClass().getName();
+        try (var scanResult = new ClassGraph().enableClasspath().enableClassInfo().enableAnnotationInfo()
+                .ignoreClassVisibility().acceptClasses(className).scan()) {
+            for (final int[] flags : new int[][] { { ClassFile.ACC_MANDATED },
+                    { ClassFile.ACC_MANDATED, 0, 0, ClassFile.ACC_SYNTHETIC } }) {
+                final var constructor = new MethodInfo(className, "<init>", null, 0,
+                        "(IILjava/util/List;Ljava/util/List;)V", "(Ljava/util/List<Ljava/lang/String;>;)V", null,
+                        flags, new AnnotationInfo[][] { { new AnnotationInfo(Param.class.getName(), null) } }, true,
+                        0, 0, null, null);
+                constructor.setScanResult(scanResult);
+
+                final var params = constructor.getParameterInfo();
+                assertThat(params).hasSize(4);
+                for (final var param : params.subList(0, 3)) {
+                    assertThat(param.getTypeSignature()).isNull();
+                    assertThat(param.getDirectAnnotationInfo()).isEmpty();
+                }
+                assertThat(params.get(3).getTypeSignature()).hasToString("java.util.List<java.lang.String>");
+                assertThat(params.get(3).getDirectAnnotationInfo().getNames())
+                        .containsExactly(Param.class.getName());
+            }
+        }
+    }
 }
