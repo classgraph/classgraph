@@ -274,20 +274,22 @@ public final class URLPaths {
      * @return the normalized URL string
      */
     public static String normalizeURLPath(final String urlPath) {
-        if (startsWithURLScheme(urlPath) && !urlPath.startsWith("file:") && !urlPath.startsWith("jar:")) {
+        // The scheme inside "jar:" determines whether the outer archive is a local file or a remote URL.
+        final var outerPath = urlPath.startsWith("jar:") ? urlPath.substring(4) : urlPath;
+        if (startsWithURLScheme(outerPath) && !outerPath.startsWith("file:")) {
             // A scheme other than "file:" does not name a file -- "jrt:", "http:" and "https:" do not, and nor does
             // a custom scheme, which names something only its URL handler can reach -- so there is no file path to
             // normalize, and what is left is still a URL: FastPathResolver keeps the percent encoding of a URL
             // rather than decoding it, so encoding it again here would name a resource on a host that does not
             // exist. Only what a URI cannot hold is escaped
-            final var url = encodeURL(urlPath);
+            final var url = encodeURL(outerPath);
             // A "!/" separates a jarfile from a path within it whatever the jarfile is fetched over, so a jarfile
             // nested inside a jarfile that was fetched over http is named by a "jar:" URL, exactly as a nested
             // jarfile on the local filesystem is
             return PathSyntax.indexOfNestedJarSeparator(url) < 0 ? url
                     : "jar:" + PathSyntax.toJarUrlSeparators(url);
         }
-        var urlPathNormalized = stripJarAndFilePrefixes(urlPath);
+        final var urlPathNormalized = stripFilePrefix(outerPath);
 
         // A '!' is only a nested jar separator if it really separates a jarfile from a path within it -- it is an
         // ordinary filename character otherwise, and a path such as "/dir!bang/x.jar" must not be rewritten to
@@ -345,17 +347,14 @@ public final class URLPaths {
     }
 
     /**
-     * Strip leading {@code "jar:"} and {@code "file:"} scheme prefixes from a URL path.
+     * Strip a leading {@code "file:"} scheme prefix from a URL path.
      *
      * @param urlPath
      *            the URL path.
-     * @return the path with the scheme prefixes removed.
+     * @return the path with the scheme prefix removed.
      */
-    private static String stripJarAndFilePrefixes(final String urlPath) {
+    private static String stripFilePrefix(final String urlPath) {
         var path = urlPath;
-        if (path.startsWith("jar:")) {
-            path = path.substring(4);
-        }
         if (path.startsWith("file:")) {
             path = path.substring(5);
             // "file:" may be followed by an authority, which is not part of the path. Drop the two slashes that

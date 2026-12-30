@@ -66,6 +66,15 @@ public class URLPathsTest {
         assertThat(URLPaths.normalizeURLPath("jar:/tmp/x.jar")).isEqualTo("file:///tmp/x.jar");
     }
 
+    /** Normalizing a remote nested jar URL again should leave its scheme and escapes intact. */
+    @Test
+    public void aJarPrefixDoesNotTurnARemoteArchiveIntoALocalFile() {
+        final var url = "jar:https://example.com/a%20b.jar!/lib/c.jar";
+        assertThat(URLPaths.normalizeURLPath(url)).isEqualTo(url);
+        assertThat(URLPaths.normalizeURLPath("jar:custom:/dir/a b.jar!/x.class"))
+                .isEqualTo("jar:custom:/dir/a%20b.jar!/x.class");
+    }
+
     /**
      * A path containing a nested jar separator gets the "jar:" prefix added back. The jar has to exist on disk,
      * since a '!' only counts as a separator if the path before it names a file.
