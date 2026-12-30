@@ -33,9 +33,11 @@ import java.lang.annotation.Repeatable;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 import org.jetbrains.annotations.Unmodifiable;
 import org.jspecify.annotations.Nullable;
@@ -535,13 +537,13 @@ public final class MethodInfo extends ClassMemberInfo implements Comparable<Meth
         // same as the number of parameter descriptors in the method descriptor", the example given being an
         // implicitly declared constructor parameter that appears in the descriptor but not in the signature.
         //
-        // In every case seen so far the extra parameters are at the front -- the enclosing instance of an inner
+        // The extra parameters are often at the front -- the enclosing instance of an inner
         // class constructor, the name and ordinal of an enum constructor, an implicit parameter in Guava 28.2
         // (#660), and the parameters Kotlin adds, which it records with varying arity in each source (#175, see
         // https://github.com/classgraph/classgraph/issues/175#issuecomment-363031510). So when the arities
-        // disagree, the shorter sources are right-aligned against the longest one. The synthetic and mandated
-        // modifier bits cannot be used to locate those parameters instead, because the MethodParameters attribute
-        // that carries them is optional, and Kotlin does not always set them consistently with the alignment.
+        // disagree, right-align shorter sources by default. The compiler may also add captured values at the end
+        // of a local class constructor's parameter list. In that case, use the MethodParameters flags when present
+        // to align source-declared annotations and signatures.
 
         // Get param type signatures from the type signature of the method, treating a type signature that does not
         // parse as absent
@@ -579,12 +581,12 @@ public final class MethodInfo extends ClassMemberInfo implements Comparable<Meth
             numParams = Math.max(numParams, parameterAnnotationInfo.length);
         }
 
-        // Right-align all the parameter information sources against the longest of them
-        final var paramNamesAligned = rightAlign(parameterNames, numParams);
+        final var declaredParamIndices = getLocalConstructorDeclaredParameterIndices(numParams);
+        final var paramNamesAligned = align(parameterNames, numParams, null);
         final var paramModifiersAligned = rightAlign(parameterModifiers, numParams);
-        final var paramAnnotationInfoAligned = rightAlign(parameterAnnotationInfo, numParams);
-        final var paramTypeSignaturesAligned = rightAlign(paramTypeSignatures, numParams);
-        final var paramTypeDescriptorsAligned = rightAlign(paramTypeDescriptors, numParams);
+        final var paramAnnotationInfoAligned = align(parameterAnnotationInfo, numParams, declaredParamIndices);
+        final var paramTypeSignaturesAligned = align(paramTypeSignatures, numParams, declaredParamIndices);
+        final var paramTypeDescriptorsAligned = align(paramTypeDescriptors, numParams, null);
 
         // Generate MethodParameterInfo entries
         final var paramInfoArr = new MethodParameterInfo[numParams];
@@ -601,7 +603,26 @@ public final class MethodInfo extends ClassMemberInfo implements Comparable<Meth
     }
 
     /**
-     * Right-align an array of parameter metadata against the parameter count, padding on the left with null.
+     * Get the descriptor indices of declared parameters on a local class constructor.
+     *
+     * @param numParams
+     *            the number of parameters.
+     * @return the declared parameter indices, or null if the compiler did not provide this information.
+     */
+    private int @Nullable [] getLocalConstructorDeclaredParameterIndices(final int numParams) {
+        if (!isConstructor() || parameterModifiers == null || parameterModifiers.length != numParams) {
+            return null;
+        }
+        final var declaringClass = getClassInfo();
+        if (declaringClass == null || !declaringClass.isLocalClass()) {
+            return null;
+        }
+        final var modifiers = parameterModifiers;
+        return IntStream.range(0, numParams).filter(i -> (modifiers[i] & 0x9000) == 0).toArray();
+    }
+
+    /**
+     * Align an array of parameter metadata, padding with null and right-aligning by default.
      *
      * @param <T>
      *            the element type of the {@code values} array
@@ -609,10 +630,12 @@ public final class MethodInfo extends ClassMemberInfo implements Comparable<Meth
      *            the values, one per parameter, or null if not available.
      * @param numParams
      *            the number of parameters.
-     * @return the right-aligned values, or null if {@code values} is null or empty.
+     * @param declaredParamIndices
+     *            descriptor positions of source-declared parameters, or null if unavailable.
+     * @return the aligned values, or null if {@code values} is null or empty.
      */
-    private static <T extends @Nullable Object> T @Nullable [] rightAlign(final T @Nullable [] values,
-            final int numParams) {
+    private static <T extends @Nullable Object> T @Nullable [] align(final T @Nullable [] values,
+            final int numParams, final int @Nullable [] declaredParamIndices) {
         if (values == null || values.length == 0) {
             return null;
         }
@@ -620,10 +643,17 @@ public final class MethodInfo extends ClassMemberInfo implements Comparable<Meth
             // No alignment necessary
             return values;
         }
-        final var lenDiff = numParams - values.length;
         final var aligned = Arrays.copyOf(values, numParams);
-        System.arraycopy(values, 0, aligned, lenDiff, values.length);
-        Arrays.fill(aligned, 0, lenDiff, null);
+        if (declaredParamIndices != null && declaredParamIndices.length == values.length) {
+            Arrays.fill(aligned, null);
+            for (var i = 0; i < values.length; i++) {
+                aligned[declaredParamIndices[i]] = values[i];
+            }
+        } else {
+            final var lenDiff = numParams - values.length;
+            System.arraycopy(values, 0, aligned, lenDiff, values.length);
+            Arrays.fill(aligned, 0, lenDiff, null);
+        }
         return aligned;
     }
 
@@ -650,22 +680,31 @@ public final class MethodInfo extends ClassMemberInfo implements Comparable<Meth
     }
 
     /**
-     * Right-align a list of parameter types against the parameter count, padding on the left with null.
+     * Align a list of parameter types, padding with null and right-aligning by default.
      *
      * @param values
      *            the types, one per parameter, or null if not available.
      * @param numParams
      *            the number of parameters.
-     * @return the right-aligned types, or null if {@code values} is null or empty.
+     * @param declaredParamIndices
+     *            descriptor positions of source-declared parameters, or null if unavailable.
+     * @return the aligned types, or null if {@code values} is null or empty.
      */
-    private static @Nullable List<TypeSignature> rightAlign(final @Nullable List<TypeSignature> values,
-            final int numParams) {
+    private static @Nullable List<TypeSignature> align(final @Nullable List<TypeSignature> values,
+            final int numParams, final int @Nullable [] declaredParamIndices) {
         if (values == null || values.isEmpty()) {
             return null;
         }
         if (values.size() == numParams) {
             // No alignment necessary
             return values;
+        }
+        if (declaredParamIndices != null && declaredParamIndices.length == values.size()) {
+            final List<TypeSignature> aligned = new ArrayList<>(Collections.nCopies(numParams, null));
+            for (var i = 0; i < declaredParamIndices.length; i++) {
+                aligned.set(declaredParamIndices[i], values.get(i));
+            }
+            return aligned;
         }
         final List<TypeSignature> aligned = new ArrayList<>(numParams);
         for (var i = values.size(); i < numParams; i++) {
