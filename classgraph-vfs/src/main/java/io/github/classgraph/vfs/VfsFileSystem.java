@@ -768,14 +768,16 @@ final class VfsFileSystem extends FileSystem {
             // '!' is the negation in a glob, so a leading '^' is a literal, as it is for the default provider
             regex.append("\\^");
             i++;
-        } else if (i < glob.length() && glob.charAt(i) == '!') {
-            regex.append('^');
-            i++;
-        }
-        if (i < glob.length() && glob.charAt(i) == ']') {
-            // A ']' at the start of a bracket expression is a literal
-            regex.append("\\]");
-            i++;
+        } else {
+            if (i < glob.length() && glob.charAt(i) == '!') {
+                regex.append('^');
+                i++;
+            }
+            if (i < glob.length() && glob.charAt(i) == ']') {
+                // A ']' before any literal in the bracket expression is itself a literal.
+                regex.append("\\]");
+                i++;
+            }
         }
         for (; i < glob.length(); i++) {
             final var c = glob.charAt(i);

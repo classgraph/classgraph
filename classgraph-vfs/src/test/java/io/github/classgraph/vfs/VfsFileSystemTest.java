@@ -60,6 +60,7 @@ import java.util.stream.Stream;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import java.util.regex.PatternSyntaxException;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -2371,6 +2372,17 @@ public class VfsFileSystemTest {
             final var caret = fileSystem.getPathMatcher("glob:/root[^r]txt");
             assertThat(caret.matches(fileSystem.getPath("/root^txt"))).isTrue();
             assertThat(caret.matches(fileSystem.getPath("/root.txt"))).isFalse();
+            final var caretOnly = fileSystem.getPathMatcher("glob:/root[^]txt");
+            assertThat(caretOnly.matches(fileSystem.getPath("/root^txt"))).isTrue();
+            assertThat(caretOnly.matches(fileSystem.getPath("/root]txt"))).isFalse();
+            final var caretThenBracket = fileSystem.getPathMatcher("glob:/root[^]]txt");
+            assertThat(caretThenBracket.matches(fileSystem.getPath("/root^]txt"))).isTrue();
+            assertThat(caretThenBracket.matches(fileSystem.getPath("/root^txt"))).isFalse();
+            assertThat(caretThenBracket.matches(fileSystem.getPath("/root]txt"))).isFalse();
+            assertThatThrownBy(() -> fileSystem.getPathMatcher("glob:/root["))
+                    .isInstanceOf(PatternSyntaxException.class);
+            assertThatThrownBy(() -> fileSystem.getPathMatcher("glob:/root[!"))
+                    .isInstanceOf(PatternSyntaxException.class);
             final var negated = fileSystem.getPathMatcher("glob:/root[!r]txt");
             assertThat(negated.matches(fileSystem.getPath("/root.txt"))).isTrue();
             assertThat(negated.matches(fileSystem.getPath("/rootrtxt"))).isFalse();
